@@ -2,6 +2,24 @@
 
 Eine kompakte, responsive Verlaufs- und Diagnosekarte für Wärmepumpen in Home Assistant – komplett lokal ohne externe Abhängigkeiten.
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="preview-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="preview-light.png">
+    <img alt="WP Verlauf Card Vorschau" src="preview-light.png" width="100%">
+  </picture>
+</p>
+
+<details>
+  <summary>Beide Designs (Hell & Dunkel) im Vergleich ansehen</summary>
+  <br>
+  <strong>Light Mode</strong>
+  <img src="preview-light.png" alt="WP Verlauf Card Light Mode" width="100%">
+  <br><br>
+  <strong>Dark Mode</strong>
+  <img src="preview-dark.png" alt="WP Verlauf Card Dark Mode" width="100%">
+</details>
+
 ## Features
 
 - **Synchronisierte Verlaufsdiagramme** mit gemeinsamem Fadenkreuz & Hover-/Touch-Tooltip
@@ -16,7 +34,7 @@ Eine kompakte, responsive Verlaufs- und Diagnosekarte für Wärmepumpen in Home 
 ### Über HACS (empfohlen)
 
 1. HACS öffnen → **Frontend** → Menü oben rechts (`⋮`) → **Benutzerdefinierte Repositories**.
-2. URL eintragen: `https://github.com/allgaeuer-bua/wp-verlauf-card`
+2. Repository-URL eintragen: `https://github.com/allgaeuer-bua/wp-verlauf-card`
 3. Kategorie **Dashboard** (bzw. *Lovelace*) wählen und hinzufügen.
 4. **WP Verlauf Card** installieren und Browser-Cache neu laden.
 
@@ -29,11 +47,13 @@ Eine kompakte, responsive Verlaufs- und Diagnosekarte für Wärmepumpen in Home 
 
 ## Konfiguration
 
-Die Karte lässt sich vollständig über den **visuellen Editor** konfigurieren. Alternativ per YAML (nur benötigte Sensoren angeben):
+Die Karte lässt sich vollständig über den **visuellen Editor** konfigurieren. Alle Sensoren sind optional – alles, was leer bleibt, wird automatisch ausgeblendet.
+
+Alternativ ist die Konfiguration per YAML möglich:
 
 ```yaml
 type: custom:wp-verlauf-card
-title: Wärmepumpe Verlauf
+title: WP Verlauf
 hours_to_show: 6
 refresh_interval: 60
 entities:
