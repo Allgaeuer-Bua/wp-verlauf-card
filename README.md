@@ -33,6 +33,8 @@ Eine kompakte, responsive Verlaufs- und Diagnosekarte für Wärmepumpen in Home 
 
 ### Über HACS (empfohlen)
 
+[![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=allgaeuer-bua&repository=wp-verlauf-card&category=plugin)
+
 1. HACS öffnen → **Frontend** → Menü oben rechts (`⋮`) → **Benutzerdefinierte Repositories**.
 2. Repository-URL eintragen: `https://github.com/allgaeuer-bua/wp-verlauf-card`
 3. Kategorie **Dashboard** (bzw. *Lovelace*) wählen und hinzufügen.
