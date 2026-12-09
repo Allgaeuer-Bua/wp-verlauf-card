@@ -1906,4 +1906,316 @@ class WpVerlaufCard extends HTMLElement {
   }
 
   _bindChartHover(padL, plotW, viewW) {
-    const root = this.shadowRoot
+    const root = this.shadowRoot;
+    const svgs = Array.from(root.querySelectorAll('.svg-box svg'));
+    const crosshairs = svgs.map((s) => s.querySelector('.crosshair')).filter(Boolean);
+    const tooltip = root.getElementById('tooltip');
+    const wrap = root.getElementById('charts-wrap');
+
+    const hide = () => {
+      crosshairs.forEach((c) => c.setAttribute('opacity', '0'));
+      tooltip.classList.remove('show');
+    };
+
+    const showAtClientX = (clientX, clientY, svgEl) => {
+      const rect = svgEl.getBoundingClientRect();
+      if (!rect.width) return;
+      const localX = ((clientX - rect.left) / rect.width) * viewW;
+      const clampedX = Math.max(padL, Math.min(padL + plotW, localX));
+      const ratio = (clampedX - padL) / Math.max(1, plotW);
+      const t = this._timeRange.start + ratio * (this._timeRange.end - this._timeRange.start);
+
+      crosshairs.forEach((c) => {
+        c.setAttribute('x1', clampedX.toFixed(1));
+        c.setAttribute('x2', clampedX.toFixed(1));
+        c.setAttribute('opacity', '0.75');
+      });
+
+      const row = (key, decimals = 1) => {
+        if (!this._has(key) || !this._visible[key]) return '';
+        const m = SERIES_META[key];
+        const v = this._sampleSeriesAt(key, t);
+        const valStr =
+          v === null ? '–' :
+          m.unit === 'W' ? fmtWatts(v) :
+          m.unit ? `${fmtNum(v, decimals)} ${m.unit}` : fmtNum(v, decimals);
+        return `
+          <div class="tt-row">
+            <span class="tt-name"><span class="tt-dot" style="background:${m.color}"></span>${m.label}</span>
+            <span class="tt-val">${valStr}</span>
+          </div>
+        `;
+      };
+
+      const vlIst = this._has('vl_ist') ? this._sampleSeriesAt('vl_ist', t) : null;
+      const rlIst = this._has('rl_ist') ? this._sampleSeriesAt('rl_ist', t) : null;
+      const dt = vlIst !== null && rlIst !== null && this._visible.vl_ist && this._visible.rl_ist
+        ? vlIst - rlIst
+        : null;
+
+      const secTemp = [
+        row('vl_ist', 1),
+        row('vl_soll', 1),
+        row('rl_ist', 1),
+        dt !== null
+          ? `<div class="tt-row"><span class="tt-name"><span class="tt-dot" style="background:#94a3b8"></span>Spreizung ΔT</span><span class="tt-val">${fmtNum(dt, 1)} K</span></div>`
+          : '',
+      ].filter(Boolean).join('');
+
+      const secPower = [
+        row('waermeleistung', 0),
+        row('leistung', 0),
+        row('lpc_limit', 0),
+        row('modulation', 0),
+        row('cop', 2),
+      ].filter(Boolean).join('');
+
+      const secAt = [
+        row('at_aktuell', 1),
+        row('at_geglattet', 1),
+        row('lufteintritt', 1),
+      ].filter(Boolean).join('');
+
+      const bodyHtml = [secTemp, secPower, secAt].filter(Boolean).join('<div class="tt-divider"></div>');
+      const st = this._has('zustand') ? this._sampleStateAt(t) : null;
+
+      tooltip.innerHTML = `
+        <div class="tt-time">
+          <span>${fmtTooltipTime(t)}</span>
+          ${st ? `<span class="tt-state" style="background:${st.color}">${st.label}</span>` : ''}
+        </div>
+        ${bodyHtml}
+      `;
+
+      tooltip.classList.add('show');
+      const wrapRect = wrap.getBoundingClientRect();
+      const ttW = tooltip.offsetWidth || 210;
+      const ttH = tooltip.offsetHeight || 160;
+      const relX = clientX - wrapRect.left;
+      const relY = clientY - wrapRect.top;
+
+      let left = relX + 16;
+      if (left + ttW > wrapRect.width - 8) {
+        left = relX - ttW - 16;
+      }
+      left = Math.max(6, Math.min(wrapRect.width - ttW - 6, left));
+
+      let top = relY - ttH / 2;
+      top = Math.max(6, Math.min(wrapRect.height - ttH - 6, top));
+
+      tooltip.style.left = `${left}px`;
+      tooltip.style.top = `${top}px`;
+    };
+
+    svgs.forEach((svgEl) => {
+      const hit = svgEl.querySelector('.hit-area');
+      if (!hit) return;
+
+      hit.addEventListener('mousemove', (e) => showAtClientX(e.clientX, e.clientY, svgEl));
+      hit.addEventListener('mouseleave', hide);
+      hit.addEventListener(
+        'touchstart',
+        (e) => {
+          if (e.touches.length === 1) {
+            showAtClientX(e.touches[0].clientX, e.touches[0].clientY, svgEl);
+          }
+        },
+        { passive: true }
+      );
+      hit.addEventListener(
+        'touchmove',
+        (e) => {
+          if (e.touches.length === 1) {
+            showAtClientX(e.touches[0].clientX, e.touches[0].clientY, svgEl);
+          }
+        },
+        { passive: true }
+      );
+      hit.addEventListener('touchend', () => setTimeout(hide, 1800), { passive: true });
+    });
+  }
+}
+
+/* ============================================================================
+ * Visueller Karten-Editor (Home Assistant ha-form)
+ * ============================================================================ */
+
+const EDITOR_LABELS = {
+  title: 'Kartentitel',
+  hours_to_show: 'Standard-Zeitraum (Stunden)',
+  refresh_interval: 'Aktualisierungsintervall (Sekunden)',
+  vl_ist: 'Vorlauf Ist (°C)',
+  vl_soll: 'Vorlauf Soll (°C)',
+  rl_ist: 'Rücklauf Ist (°C)',
+  leistung: 'Elektrische Leistung (W oder kW)',
+  waermeleistung: 'Wärmeleistung (W oder kW)',
+  lpc_limit: 'LPC-Leistungslimit (W oder kW)',
+  modulation: 'Kompressor-Modulation (%)',
+  at_aktuell: 'Außentemperatur aktuell (°C)',
+  at_geglattet: 'Außentemperatur geglättet (°C)',
+  lufteintritt: 'Lufteintrittstemperatur (°C)',
+  zustand: 'Betriebszustand (Heizen, WW, Abtauen …)',
+};
+
+const EDITOR_SCHEMA = [
+  { name: 'title', selector: { text: {} } },
+  {
+    type: 'grid',
+    name: '',
+    schema: [
+      { name: 'hours_to_show', selector: { number: { min: 0.5, max: 1440, step: 0.5, mode: 'box' } } },
+      { name: 'refresh_interval', selector: { number: { min: 15, max: 3600, step: 5, mode: 'box' } } },
+    ],
+  },
+  {
+    type: 'expandable',
+    title: 'Hydraulik (Vorlauf & Rücklauf)',
+    expanded: true,
+    schema: [
+      { name: 'vl_ist', selector: { entity: { domain: ['sensor', 'number', 'input_number'] } } },
+      { name: 'vl_soll', selector: { entity: { domain: ['sensor', 'number', 'input_number'] } } },
+      { name: 'rl_ist', selector: { entity: { domain: ['sensor', 'number', 'input_number'] } } },
+    ],
+  },
+  {
+    type: 'expandable',
+    title: 'Leistung, Wärme & Effizienz',
+    expanded: true,
+    schema: [
+      { name: 'leistung', selector: { entity: { domain: ['sensor', 'number', 'input_number'] } } },
+      { name: 'waermeleistung', selector: { entity: { domain: ['sensor', 'number', 'input_number'] } } },
+      { name: 'lpc_limit', selector: { entity: { domain: ['sensor', 'number', 'input_number'] } } },
+      { name: 'modulation', selector: { entity: { domain: ['sensor', 'number', 'input_number'] } } },
+    ],
+  },
+  {
+    type: 'expandable',
+    title: 'Außentemperatur & Betriebszustand',
+    expanded: true,
+    schema: [
+      { name: 'at_aktuell', selector: { entity: { domain: ['sensor', 'number', 'input_number'] } } },
+      { name: 'at_geglattet', selector: { entity: { domain: ['sensor', 'number', 'input_number'] } } },
+      { name: 'lufteintritt', selector: { entity: { domain: ['sensor', 'number', 'input_number'] } } },
+      { name: 'zustand', selector: { entity: {} } },
+    ],
+  },
+];
+
+class WpVerlaufCardEditor extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: 'open' });
+    this._config = {};
+    this._hass = null;
+    this._form = null;
+  }
+
+  setConfig(config) {
+    this._config = config || {};
+    this._render();
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    if (this._form) {
+      this._form.hass = hass;
+    }
+  }
+
+  _buildFormData() {
+    const ent = this._config.entities && !Array.isArray(this._config.entities)
+      ? this._config.entities
+      : {};
+    const data = {
+      title: this._config.title || 'WP Verlauf',
+      hours_to_show: Number(this._config.hours_to_show) || 6,
+      refresh_interval: Number(this._config.refresh_interval) || 60,
+    };
+    ENTITY_KEYS.forEach((k) => {
+      const val = ent[k] || this._config[k];
+      if (typeof val === 'string' && val.trim() !== '') {
+        data[k] = val.trim();
+      }
+    });
+    return data;
+  }
+
+  _render() {
+    if (!this._form) {
+      this.shadowRoot.innerHTML = `
+        <style>
+          .hint {
+            font-size: 12px;
+            color: var(--secondary-text-color, #64748b);
+            margin-bottom: 12px;
+            line-height: 1.4;
+          }
+        </style>
+        <div class="hint">
+          Alle Sensoren sind optional. Leer gelassene Felder, zugehörige KPI-Kacheln und komplette Diagramm-Panels werden automatisch ausgeblendet. Der COP wird automatisch berechnet, sobald sowohl elektrische Leistung als auch Wärmeleistung gesetzt sind.
+        </div>
+        <ha-form id="editor-form"></ha-form>
+      `;
+
+      this._form = this.shadowRoot.getElementById('editor-form');
+      this._form.schema = EDITOR_SCHEMA;
+      this._form.computeLabel = (schema) => EDITOR_LABELS[schema.name] || schema.name;
+      this._form.addEventListener('value-changed', (ev) => this._valueChanged(ev));
+    }
+
+    if (this._hass) {
+      this._form.hass = this._hass;
+    }
+    this._form.data = this._buildFormData();
+  }
+
+  _valueChanged(ev) {
+    const val = ev.detail?.value || {};
+    const nextEntities = {};
+
+    ENTITY_KEYS.forEach((k) => {
+      const v = val[k];
+      if (typeof v === 'string' && v.trim() !== '') {
+        nextEntities[k] = v.trim();
+      }
+    });
+
+    const newConfig = {
+      ...this._config,
+      title: val.title || 'WP Verlauf',
+      hours_to_show: Math.max(0.5, Number(val.hours_to_show) || 6),
+      refresh_interval: Math.max(15, Number(val.refresh_interval) || 60),
+      entities: nextEntities,
+    };
+
+    // Eventuelle flache Alt-Keys entfernen, damit das YAML sauber bleibt
+    ENTITY_KEYS.forEach((k) => delete newConfig[k]);
+
+    this._config = newConfig;
+    this.dispatchEvent(
+      new CustomEvent('config-changed', {
+        detail: { config: newConfig },
+        bubbles: true,
+        composed: true,
+      })
+    );
+  }
+}
+
+if (!customElements.get('wp-verlauf-card-editor')) {
+  customElements.define('wp-verlauf-card-editor', WpVerlaufCardEditor);
+}
+
+if (!customElements.get('wp-verlauf-card')) {
+  customElements.define('wp-verlauf-card', WpVerlaufCard);
+}
+
+window.customCards = window.customCards || [];
+if (!window.customCards.some((c) => c.type === 'wp-verlauf-card')) {
+  window.customCards.push({
+    type: 'wp-verlauf-card',
+    name: 'WP Verlauf Card',
+    description: `Synchronisierte Verlaufs- & Diagnosekarte für Wärmepumpen (v${WP_VERLAUF_VERSION})`,
+    preview: true,
+  });
+}
