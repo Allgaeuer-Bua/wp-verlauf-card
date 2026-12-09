@@ -1,12 +1,13 @@
 /**
  * WP Verlauf Card (wp-verlauf-card.js)
- * Version: 2.0.0
+ * Version: 2.0.1
  * Kompakte, responsive Verlaufs- und Diagnosekarte für Wärmepumpen in Home Assistant.
  * Läuft komplett lokal ohne externe Abhängigkeiten.
- * Neu in 2.0.0: Vollständig dynamische Sensor-Konfiguration, visueller Editor, automatisches Ausblenden leerer Felder/Panels, Theme-Unterstützung.
+ * Neu in 2.0.1: Einheitliche COP-Mindestleistung (120 W), Frostschutz-Erkennung, lückensicheres Downsampling, vollständige Zustands-Zeitberechnung.
  */
 
-const WP_VERLAUF_VERSION = '2.0.0';
+const WP_VERLAUF_VERSION = '2.0.1';
+const COP_MIN_POWER_W = 120;
 
 console.info(
   `%c WP VERLAUF CARD %c v${WP_VERLAUF_VERSION} `,
@@ -63,6 +64,9 @@ function classifyState(raw) {
   }
   if (s.includes('deic') || s.includes('defrost') || s.includes('abtau')) {
     return { key: 'defrost', label: 'Abtauen', color: '#06b6d4', textColor: '#0e7490', band: 'rgba(6, 182, 212, 0.16)' };
+  }
+  if (s.includes('frost')) {
+    return { key: 'frost', label: 'Frostschutz', color: '#38bdf8', textColor: '#0369a1', band: 'rgba(56, 189, 248, 0.12)' };
   }
   if (
     s.includes('hwc') ||
@@ -150,44 +154,68 @@ function fmtTooltipTime(ms) {
 
 function downsampleMinMax(points, maxPoints = 420) {
   if (!points || points.length <= maxPoints) return points;
-  const buckets = Math.floor(maxPoints / 2);
-  const tStart = points[0].t;
-  const tEnd = points[points.length - 1].t;
-  const span = Math.max(1, tEnd - tStart);
-  const out = [];
 
-  let idx = 0;
-  for (let b = 0; b < buckets; b++) {
-    const bEnd = tStart + ((b + 1) / buckets) * span;
-    let minPt = null;
-    let maxPt = null;
-    let hasNull = false;
-
-    while (idx < points.length && points[idx].t <= bEnd) {
-      const p = points[idx];
-      if (p.v === null) {
-        hasNull = true;
-      } else {
-        if (!minPt || p.v < minPt.v) minPt = p;
-        if (!maxPt || p.v > maxPt.v) maxPt = p;
+  // In zusammenhängende Segmente ohne null-Werte aufteilen, damit Datenlücken erhalten bleiben
+  const segments = [];
+  let cur = [];
+  for (const p of points) {
+    if (p.v === null) {
+      if (cur.length > 0) {
+        segments.push(cur);
+        cur = [];
       }
-      idx++;
-    }
-
-    if (minPt && maxPt) {
-      if (minPt === maxPt) {
-        out.push(minPt);
-      } else if (minPt.t <= maxPt.t) {
-        out.push(minPt, maxPt);
-      } else {
-        out.push(maxPt, minPt);
-      }
-    } else if (hasNull) {
-      out.push({ t: bEnd, v: null });
+      segments.push([p]);
+    } else {
+      cur.push(p);
     }
   }
-  const last = points[points.length - 1];
-  if (out.length === 0 || out[out.length - 1].t !== last.t) out.push(last);
+  if (cur.length > 0) segments.push(cur);
+
+  const validTotal = segments.reduce((sum, seg) => sum + (seg[0].v === null ? 0 : seg.length), 0);
+  if (validTotal <= maxPoints) return points;
+
+  const out = [];
+  for (const seg of segments) {
+    if (seg[0].v === null) {
+      if (out.length === 0 || out[out.length - 1].v !== null) out.push(seg[0]);
+      continue;
+    }
+
+    const segBudget = Math.max(4, Math.round((seg.length / validTotal) * maxPoints));
+    if (seg.length <= segBudget) {
+      out.push(...seg);
+      continue;
+    }
+
+    const buckets = Math.max(1, Math.floor(segBudget / 2));
+    const tStart = seg[0].t;
+    const tEnd = seg[seg.length - 1].t;
+    const span = Math.max(1, tEnd - tStart);
+
+    let idx = 0;
+    for (let b = 0; b < buckets; b++) {
+      const bEnd = tStart + ((b + 1) / buckets) * span;
+      let minPt = null;
+      let maxPt = null;
+
+      while (idx < seg.length && seg[idx].t <= bEnd) {
+        const p = seg[idx];
+        if (!minPt || p.v < minPt.v) minPt = p;
+        if (!maxPt || p.v > maxPt.v) maxPt = p;
+        idx++;
+      }
+
+      if (minPt && maxPt) {
+        if (minPt === maxPt) out.push(minPt);
+        else if (minPt.t <= maxPt.t) out.push(minPt, maxPt);
+        else out.push(maxPt, minPt);
+      }
+    }
+
+    const last = seg[seg.length - 1];
+    if (out.length === 0 || out[out.length - 1].t !== last.t) out.push(last);
+  }
+
   return out;
 }
 
@@ -214,7 +242,7 @@ class WpVerlaufCard extends HTMLElement {
     };
     this._history = {};
     this._stateSegments = [];
-    this._periodStats = { heatKwh: 0, elKwh: 0, avgCop: null, defrostCount: 0 };
+    this._periodStats = { heatKwh: null, elKwh: null, avgCop: null, defrostCount: null };
     this._timeRange = { start: Date.now() - 6 * 3600 * 1000, end: Date.now() };
     this._fetchSeq = 0;
     this._error = null;
@@ -1223,7 +1251,7 @@ class WpVerlaufCard extends HTMLElement {
     // 4. Wärmeleistung / COP
     if (this._has('waermeleistung')) {
       const showCop = this._has('cop');
-      const cop = heat !== null && power !== null && power > 80 ? heat / power : null;
+      const cop = heat !== null && power !== null && power > COP_MIN_POWER_W ? heat / power : null;
       tiles.push({
         entity: e.waermeleistung,
         accent: '#f59e0b',
@@ -1305,7 +1333,7 @@ class WpVerlaufCard extends HTMLElement {
     if (entityIds.length === 0) {
       this._history = {};
       this._stateSegments = [];
-      this._periodStats = { heatKwh: 0, elKwh: 0, avgCop: null, defrostCount: 0 };
+      this._periodStats = { heatKwh: null, elKwh: null, avgCop: null, defrostCount: null };
       errBanner.classList.remove('show');
       this.shadowRoot.getElementById('updated-info').textContent = 'Stand: –';
       return;
@@ -1473,7 +1501,7 @@ class WpVerlaufCard extends HTMLElement {
           }
           while (j + 1 < elPts.length && elPts[j + 1].t <= hp.t) j++;
           const ep = elPts[j];
-          if (ep && ep.v !== null && ep.v > 120 && hp.v >= 0) {
+          if (ep && ep.v !== null && ep.v > COP_MIN_POWER_W && hp.v >= 0) {
             copPts.push({ t: hp.t, v: Math.min(8, hp.v / ep.v) });
           } else {
             copPts.push({ t: hp.t, v: null });
@@ -1506,6 +1534,16 @@ class WpVerlaufCard extends HTMLElement {
           } else {
             segs.push({ start: s, end: e, raw: cur.state, ...info });
           }
+        }
+
+        // Eventuelle Lücke am Anfang des Zeitraums sauber als Unbekannt auffüllen
+        if (segs.length > 0 && segs[0].start > startMs + 1000) {
+          segs.unshift({
+            start: startMs,
+            end: segs[0].start,
+            raw: null,
+            ...classifyState(null),
+          });
         }
       }
     }
