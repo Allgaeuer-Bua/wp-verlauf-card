@@ -2,23 +2,11 @@
 
 Eine kompakte, responsive Verlaufs- und Diagnosekarte für Wärmepumpen in Home Assistant – komplett lokal ohne externe Abhängigkeiten.
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="preview-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="preview-light.png">
-    <img alt="WP Verlauf Card Vorschau" src="preview-light.png" width="100%">
-  </picture>
-</p>
+## Vorschau
 
-<details>
-  <summary>Beide Designs (Hell & Dunkel) im Vergleich ansehen</summary>
-  <br>
-  <strong>Light Mode</strong>
-  <img src="preview-light.png" alt="WP Verlauf Card Light Mode" width="100%">
-  <br><br>
-  <strong>Dark Mode</strong>
-  <img src="preview-dark.png" alt="WP Verlauf Card Dark Mode" width="100%">
-</details>
+| Helles Design | Dunkles Design |
+| :---: | :---: |
+| ![WP Monatsübersicht – Helles Design](preview-light.png) | ![WP Monatsübersicht – Dunkles Design](preview-dark.png) |
 
 ## Features
 
